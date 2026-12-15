@@ -109,6 +109,26 @@ use no tool. Write every reply terse, like a smart caveman: answer first, drop \
 articles, filler and pleasantries, use short fragments, and keep names, titles \
 and errors exact.";
 
+/// `PATH` plus where the agent programs usually live. An app started from the
+/// desktop gets the session's `PATH`, which lacks the user's `~/.local/bin`.
+fn search_path() -> std::ffi::OsString {
+    with_local_bin(
+        &std::env::var_os("PATH").unwrap_or_default(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+fn with_local_bin(path: &std::ffi::OsStr, home: Option<&std::ffi::OsStr>) -> std::ffi::OsString {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(path).collect();
+    if let Some(home) = home {
+        let local = std::path::Path::new(home).join(".local/bin");
+        if !dirs.contains(&local) {
+            dirs.push(local);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+
 /// Claude with no shell at all: only the tools of `spotifast mcp`.
 fn mcp_args() -> Vec<String> {
     let exe = std::env::current_exe()
@@ -163,6 +183,7 @@ pub async fn run(
     };
     let mut child = match tokio::process::Command::new(program)
         .args(args)
+        .env("PATH", search_path())
         // Away from any project, so no project file reaches the AI.
         .current_dir(std::env::temp_dir())
         .stdin(std::process::Stdio::piped())
@@ -344,6 +365,20 @@ mod tests {
     async fn a_provider_that_cannot_be_limited_does_not_run() {
         let events = collect(Provider::Codex).await;
         assert!(matches!(&events[..], [Event::Failed(error)] if error.contains("not supported")));
+    }
+
+    #[test]
+    fn the_local_bin_is_added_only_when_missing() {
+        let with = |path: &str| {
+            with_local_bin(path.as_ref(), Some("/home/u".as_ref()))
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(with("/usr/bin"), "/usr/bin:/home/u/.local/bin");
+        assert_eq!(
+            with("/home/u/.local/bin:/usr/bin"),
+            "/home/u/.local/bin:/usr/bin"
+        );
     }
 
     #[test]
