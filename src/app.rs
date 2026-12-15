@@ -619,6 +619,8 @@ pub struct App {
     pub devices_loading: bool,
     /// This computer's audio outputs, listed when the device picker asks.
     pub output_devices: Loadable<Vec<fastframe_audio::DeviceInfo>>,
+    pub chat: crate::chat::State,
+    pub fork: crate::fork::State,
     devices_fetched_at: Option<Instant>,
     /// The last device list read failed. A Soloist that just signed in is
     /// then looked for at the usual pace, not once a second, so a failing
@@ -969,6 +971,9 @@ pub struct App {
     /// still names it: a newer search or anything the user started since
     /// takes precedence over a search that finishes late.
     play_search_serial: u64,
+    /// `queue-search` commands in flight, by serial. They share the search
+    /// request but never supersede, or are superseded by, a play.
+    queue_searches: HashMap<u64, String>,
     last_album_queue: Option<(String, Instant)>,
     /// The account's playlist tree from Spotify, folders and all; empty
     /// until the session answers.
@@ -1424,6 +1429,8 @@ impl App {
             activating_play: false,
             devices_loading: false,
             output_devices: Loadable::NotLoaded,
+            chat: Default::default(),
+            fork: Default::default(),
             devices_fetched_at: None,
             devices_failed: false,
             devices_failure: None,
@@ -1629,6 +1636,7 @@ impl App {
             pending_queue_batches: HashMap::new(),
             album_queue_serial: 0,
             play_search_serial: 0,
+            queue_searches: HashMap::new(),
             last_album_queue: None,
             rootlist: Vec::new(),
             rootlist_cache: session.rootlist.clone(),
@@ -3144,6 +3152,12 @@ impl App {
                 Event::Receivers(receivers) => self.receivers = receivers,
                 Event::Autostart { request, result } => self.on_autostart(request, result),
                 Event::AudioDeviceFound { name, id } => self.on_audio_device_found(&name, id),
+                Event::Chat { id, event } => self.chat.apply(id, event),
+                Event::Fork(event) => match self.fork.apply(event) {
+                    Some(Err(message)) => self.toast_error(message),
+                    Some(Ok(())) => self.toast("Fork updated"),
+                    None => {}
+                },
                 Event::OutputDevices(result) => {
                     self.output_devices = match result {
                         Ok(devices) => Loadable::Loaded(devices),
@@ -3981,7 +3995,7 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
-            Page::Settings => {}
+            Page::Settings | Page::Chat => {}
         }
     }
 
@@ -4889,6 +4903,10 @@ impl App {
                 .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
         {
             self.check_for_updates(false);
+        }
+        if self.settings.check_for_updates && !self.offline && self.fork.check_due() {
+            self.fork.start_check();
+            self.backend.send(Command::ForkCheck);
         }
         // The step stays held while automatic updates are off, so turning
         // them back on picks it up.
@@ -6177,6 +6195,7 @@ impl App {
                 ControlCommand::PlaySearch { kind, query } => {
                     Some(Action::PlaySearch { kind, query })
                 }
+                ControlCommand::QueueSearch(query) => Some(Action::QueueSearch(query)),
                 ControlCommand::RefreshDevices => Some(Action::RefreshDevices),
             };
             if let Some(action) = action {
@@ -6679,7 +6698,9 @@ impl App {
         let long =
             |since: Option<Instant>| since.is_some_and(|at| at.elapsed() >= BACKGROUND_QUIET);
         let [library, updates] = self.background_work_since();
-        if long(library) {
+        if self.fork.updating {
+            Some(BackgroundActivity::Fork)
+        } else if long(library) {
             Some(BackgroundActivity::Library)
         } else if long(updates) {
             Some(BackgroundActivity::Updates)
@@ -6992,6 +7013,7 @@ impl App {
                 }
             }
             Page::Settings => self.refresh_autostart(),
+            Page::Chat => {}
         }
     }
 
@@ -10036,6 +10058,21 @@ impl App {
                 serial,
                 result,
             } => {
+                if let Some(label) = self.queue_searches.remove(&serial) {
+                    match result {
+                        Ok(Some(uri)) => self.actions.push(Action::AddToQueue { uri, label }),
+                        Ok(None) => self.toast(
+                            gettext(
+                                self.locale,
+                                // Translators: {query} is the words someone searched for.
+                                "Nothing on Spotify matches \u{201c}{query}\u{201d}",
+                            )
+                            .replace("{query}", &query),
+                        ),
+                        Err(error) => self.toast_error(error.to_string()),
+                    }
+                    return;
+                }
                 if serial != self.play_search_serial {
                     // Superseded by a newer search or by something the
                     // user played meanwhile.
@@ -13384,6 +13421,19 @@ impl App {
                     serial: self.play_search_serial,
                 });
             }
+            Action::QueueSearch(query) => {
+                let serial = self
+                    .queue_searches
+                    .keys()
+                    .max()
+                    .map_or(1 << 63, |last| last + 1);
+                self.queue_searches.insert(serial, query.clone());
+                self.backend.api(ApiRequest::PlaySearch {
+                    kind: "track".into(),
+                    query,
+                    serial,
+                });
+            }
             Action::PlaySearchMatch { uri, serial } => {
                 if serial == self.play_search_serial {
                     self.play_request(PlayRequest::context(uri), false);
@@ -14394,6 +14444,35 @@ impl App {
                 self.autostart_wanted = Some(start);
                 if !self.autostart_busy {
                     self.send_autostart(crate::backend::AutostartRequest::Set(start));
+                }
+            }
+            Action::ChatSend(message) => {
+                if !self.chat.is_running() {
+                    let id = self.chat.start(&message);
+                    self.backend.send(Command::Chat {
+                        id,
+                        provider: self.settings.chat_provider,
+                        message,
+                    });
+                }
+            }
+            Action::UpdateFork => {
+                if self.fork.updating {
+                } else if self.fork.newer.is_some() {
+                    self.fork.updating = true;
+                    self.backend.send(Command::ForkUpdate);
+                } else {
+                    self.toast("Fork is up to date");
+                }
+            }
+            Action::ChatCancel => {
+                self.chat.cancel();
+                self.backend.send(Command::ChatCancel);
+            }
+            Action::SetChatProvider(provider) => {
+                if self.settings.chat_provider != provider {
+                    self.settings.chat_provider = provider;
+                    self.mark_settings_dirty();
                 }
             }
             Action::ListOutputDevices => {
@@ -15586,6 +15665,9 @@ impl App {
                 self.last_update_check
                     .map_or(now, |at| at + crate::updates::CHECK_INTERVAL),
             );
+        }
+        if self.settings.check_for_updates && !self.offline {
+            deadlines.extend(self.fork.check_due_at());
         }
         if self.is_connected() && !self.offline {
             deadlines.extend(self.remote_recheck_at);
@@ -28558,6 +28640,25 @@ mod tests {
         assert_eq!(Page::decode("radio:spotify:show:abc"), None);
     }
 
+    #[test]
+    fn the_fork_button_only_informs_while_the_fork_is_current() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.apply(Action::UpdateFork, &ctx);
+        assert!(!app.fork.updating);
+        assert_eq!(app.background_activity(), None);
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message.contains("up to date"))
+        );
+    }
+
+    #[test]
+    fn the_chat_page_survives_its_encoding() {
+        assert_eq!(Page::decode(&Page::Chat.encode()), Some(Page::Chat));
+    }
+
     /// Spotify mixes a station afresh each time it is asked, so the page's
     /// Play plays the songs on screen, shuffled or not, as the radio.
     #[test]
@@ -30040,6 +30141,8 @@ mod tests {
             },
         );
         app.local_ready = true;
+        // No script runs in tests, so no fork check is ever due.
+        app.fork.start_check();
         app
     }
 
@@ -37951,6 +38054,44 @@ mod tests {
             app.actions
         );
         assert!(queue.lock().expect("the queue").is_empty());
+    }
+
+    /// Queue-searches sent back to back each add their song, whatever order
+    /// they answer in, and never touch the playing choice.
+    #[test]
+    fn queue_searches_each_add_their_song() {
+        // #given
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.apply(Action::QueueSearch("one".into()), &ctx);
+        app.apply(Action::QueueSearch("two".into()), &ctx);
+        let mut serials: Vec<u64> = app.queue_searches.keys().copied().collect();
+        serials.sort_unstable();
+        assert_eq!(serials.len(), 2);
+
+        // #when they answer in reverse order
+        for (serial, uri) in [
+            (serials[1], "spotify:track:two"),
+            (serials[0], "spotify:track:one"),
+        ] {
+            app.handle_api(ApiResponse::PlaySearch {
+                query: "words".into(),
+                serial,
+                result: Ok(Some(uri.into())),
+            });
+        }
+
+        // #then both are queued
+        let queued: Vec<&str> = app
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::AddToQueue { uri, .. } => Some(uri.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(queued, ["spotify:track:two", "spotify:track:one"]);
+        assert!(app.queue_searches.is_empty());
     }
 
     /// A play-search that finishes late never replaces a newer search or

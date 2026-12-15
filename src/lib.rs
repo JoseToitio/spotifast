@@ -10,12 +10,14 @@ pub mod autoscroll;
 pub mod backend;
 pub mod bidi;
 pub mod cast;
+pub mod chat;
 pub mod credentials;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
 pub mod device_history;
 pub mod emoji;
 pub mod eq;
+pub mod fork;
 pub mod history;
 pub mod http;
 #[cfg(target_os = "linux")]
@@ -36,6 +38,7 @@ pub mod mac_notch;
 #[cfg(target_os = "macos")]
 pub mod mac_touchbar_crash_guard;
 pub mod made_for_you;
+pub mod mcp;
 pub mod milkdrop;
 pub mod model;
 pub mod motion;

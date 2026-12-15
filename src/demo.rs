@@ -10426,6 +10426,7 @@ mod tests {
             Page::Artist("art0".into()),
             Page::Show("sh0".into()),
             Page::Queue,
+            Page::Chat,
             Page::Settings,
         ];
         for page in pages {

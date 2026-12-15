@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 pub mod artist;
+pub mod chat;
 pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
@@ -393,6 +394,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Show(id) => show::show(app, ui, &id),
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
                                 Page::Queue => queue::page(app, ui),
+                                Page::Chat => chat::page(app, ui),
                                 Page::Settings => settings::show(app, ui),
                             }
                         });

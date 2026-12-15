@@ -126,6 +126,8 @@ pub enum Page {
     /// seed's URI.
     Radio(String),
     Queue,
+    /// Ask an AI what to play.
+    Chat,
     Settings,
 }
 
@@ -147,6 +149,7 @@ impl Page {
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
+            Page::Chat => "chat".into(),
             Page::Settings => "settings".into(),
         }
     }
@@ -163,6 +166,7 @@ impl Page {
             "podcasts" => Page::Podcasts,
             "episodes" => Page::Episodes,
             "queue" => Page::Queue,
+            "chat" => Page::Chat,
             "settings" => Page::Settings,
             other => {
                 let (kind, id) = other.split_once(':')?;
@@ -748,6 +752,8 @@ pub enum BackgroundActivity {
     Updates,
     /// Any other request to Spotify.
     Spotify,
+    /// The fork is being rebased, built and installed.
+    Fork,
 }
 
 /// What Home last showed for one account, shown at the next start while
@@ -1177,6 +1183,9 @@ pub enum Action {
         kind: String,
         query: String,
     },
+    /// Search for a song and queue the best match, as
+    /// `spotifast queue-search` asks.
+    QueueSearch(String),
     /// The match a play-search found, played only if nothing has taken
     /// precedence since: a newer play queued in the same frame as the
     /// answer must still win.
@@ -1313,6 +1322,11 @@ pub enum Action {
     RefreshDevices,
     /// List this computer's audio outputs for the device picker.
     ListOutputDevices,
+    ChatSend(String),
+    ChatCancel,
+    /// The header button: update the fork when upstream has a newer tag.
+    UpdateFork,
+    SetChatProvider(crate::chat::Provider),
     /// Start Spotifast when the person logs in, this way, or not at all.
     SetStartWithComputer(Option<fastframe_autostart::Start>),
     /// Play through this output, by name; `None` is the system default.
