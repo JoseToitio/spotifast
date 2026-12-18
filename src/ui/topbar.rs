@@ -607,27 +607,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::ToggleWinampWindow);
                 }
-                // The fork: quiet while current, accented when upstream has a
-                // newer tag.
-                let newer = app.fork.newer.clone();
-                let tip = match &newer {
-                    Some(version) => gettext(locale, "Update the fork to {version}")
-                        .replace("{version}", version),
-                    None => gettext(locale, "Fork is up to date").into_owned(),
-                };
-                if theme::icon_button(
-                    ui,
-                    Icon::Refresh,
-                    ICON_BUTTON_ICON,
-                    if newer.is_some() {
-                        palette.accent
-                    } else {
-                        palette.secondary
-                    },
-                    palette.text,
-                    &tip,
-                )
-                .clicked()
+                // The fork: shown only while upstream has a newer tag.
+                if let Some(version) = app.fork.newer.clone()
+                    && theme::icon_button(
+                        ui,
+                        Icon::Refresh,
+                        ICON_BUTTON_ICON,
+                        palette.accent,
+                        palette.text,
+                        &gettext(locale, "Update the fork to {version}")
+                            .replace("{version}", &version),
+                    )
+                    .clicked()
                 {
                     app.actions.push(Action::UpdateFork);
                 }
