@@ -111,7 +111,7 @@ and errors exact.";
 
 /// `PATH` plus where the agent programs usually live. An app started from the
 /// desktop gets the session's `PATH`, which lacks the user's `~/.local/bin`.
-fn search_path() -> std::ffi::OsString {
+pub(crate) fn search_path() -> std::ffi::OsString {
     with_local_bin(
         &std::env::var_os("PATH").unwrap_or_default(),
         std::env::var_os("HOME").as_deref(),

@@ -36,6 +36,7 @@ fn newer_version(stdout: &[u8]) -> Option<String> {
 
 pub async fn check() -> Event {
     let newer = match tokio::process::Command::new(SCRIPT)
+        .env("PATH", crate::chat::search_path())
         .arg("--check")
         .stdin(std::process::Stdio::null())
         .output()
@@ -55,6 +56,7 @@ pub async fn check() -> Event {
 /// restarts.
 pub async fn update() -> Event {
     let output = tokio::process::Command::new(SCRIPT)
+        .env("PATH", crate::chat::search_path())
         .process_group(0)
         .stdin(std::process::Stdio::null())
         .output()
